@@ -30,6 +30,23 @@ export interface ContractorPortalTask {
   milestone?: string | null
 }
 
+export interface ContractorPlanFile {
+  id: number
+  original_name?: string | null
+  mime_type?: string | null
+  file_size?: number | null
+  folder_id?: number | null
+  folder_name?: string | null
+}
+
+export interface ContractorPlanFolder {
+  id: number
+  name: string
+  parent_id?: number | null
+  files: ContractorPlanFile[]
+  children: ContractorPlanFolder[]
+}
+
 export interface ContractorPortalWorkspace {
   project?: {
     id: number
@@ -81,6 +98,7 @@ export interface ContractorPortalWorkspace {
     folder_id?: number | null
     folder_name?: string | null
   }>
+  plan_folders?: ContractorPlanFolder[]
   contractor?: {
     id: number
     name: string

@@ -6,6 +6,7 @@ import {
   fetchContractorWorkspace,
   contractorPlanDownloadUrl,
   uploadContractorTaskPhoto,
+  type ContractorPlanFolder,
   type ContractorPortalTask,
   type ContractorPortalWorkspace,
 } from '@/core/utils/task-access-key-api'
@@ -55,6 +56,46 @@ const calendarRows = computed(() => workspace.value?.calendar || tasks.value.map
 })))
 
 const planRows = computed(() => workspace.value?.plans || [])
+
+const planFolderRoots = computed<ContractorPlanFolder[]>(() => workspace.value?.plan_folders || [])
+
+const plansFolderStack = ref<ContractorPlanFolder[]>([])
+
+const currentPlansFolder = computed<ContractorPlanFolder | null>(() => {
+  if (plansFolderStack.value.length > 0) {
+    return plansFolderStack.value[plansFolderStack.value.length - 1] || null
+  }
+  return null
+})
+
+const visiblePlanFolders = computed(() => {
+  if (currentPlansFolder.value) return currentPlansFolder.value.children || []
+  return planFolderRoots.value
+})
+
+const visiblePlanFiles = computed(() => {
+  if (currentPlansFolder.value) return currentPlansFolder.value.files || []
+  // Root: only show loose files if any folder-less files exist in flat list (normally none)
+  return []
+})
+
+function openPlansFolder(folder: ContractorPlanFolder) {
+  plansFolderStack.value = [...plansFolderStack.value, folder]
+}
+
+function plansGoUp() {
+  if (plansFolderStack.value.length === 0) return
+  plansFolderStack.value = plansFolderStack.value.slice(0, -1)
+}
+
+function plansGoRoot() {
+  plansFolderStack.value = []
+}
+
+function plansBreadcrumbLabel(): string {
+  if (plansFolderStack.value.length === 0) return 'All folders'
+  return plansFolderStack.value.map((f) => f.name).join(' / ')
+}
 
 interface JobCalendarItem {
   key: string
@@ -194,6 +235,13 @@ async function loadWorkspace() {
   try {
     workspace.value = await fetchContractorWorkspace()
     selectedTaskId.value = workspace.value.task?.id ?? workspace.value.tasks?.[0]?.id ?? null
+    // Start inside Home when it is the only root folder.
+    const roots = workspace.value.plan_folders || []
+    if (roots.length === 1 && (roots[0].name || '').toLowerCase() === 'home') {
+      plansFolderStack.value = [roots[0]]
+    } else {
+      plansFolderStack.value = []
+    }
     await loadPhotoPreviews()
   } catch (e: unknown) {
     const err = e as { response?: { data?: { message?: string } } }
@@ -541,20 +589,62 @@ onMounted(() => {
         <section v-else class="bg-white border border-gray-200 rounded-lg overflow-hidden">
           <div class="px-4 py-3 border-b border-gray-100">
             <h2 class="text-base font-medium text-gray-900">Project plans</h2>
-            <p class="text-xs text-gray-500 mt-1">Drawings and documents for this project</p>
+            <p class="text-xs text-gray-500 mt-1">Browse folders · {{ planRows.length }} file(s)</p>
+            <div class="mt-2 flex items-center gap-2 text-sm">
+              <button
+                v-if="plansFolderStack.length > 0"
+                type="button"
+                class="px-2 py-1 text-xs border border-gray-300 rounded hover:bg-gray-50"
+                @click="plansGoUp"
+              >
+                Up
+              </button>
+              <button
+                v-if="plansFolderStack.length > 0"
+                type="button"
+                class="px-2 py-1 text-xs text-emerald-700 hover:underline"
+                @click="plansGoRoot"
+              >
+                Root
+              </button>
+              <span class="text-xs text-gray-600 truncate">{{ plansBreadcrumbLabel() }}</span>
+            </div>
           </div>
-          <p v-if="planRows.length === 0" class="p-4 text-sm text-gray-500">No plan files yet.</p>
+
+          <p
+            v-if="planFolderRoots.length === 0 && planRows.length === 0"
+            class="p-4 text-sm text-gray-500"
+          >
+            No plan files yet.
+          </p>
+
           <ul v-else class="divide-y divide-gray-100">
+            <li v-for="folder in visiblePlanFolders" :key="`folder-${folder.id}`">
+              <button
+                type="button"
+                class="w-full text-left px-4 py-3 hover:bg-gray-50 flex items-center justify-between gap-2"
+                @click="openPlansFolder(folder)"
+              >
+                <div>
+                  <div class="font-medium text-gray-900">{{ folder.name }}</div>
+                  <div class="text-xs text-gray-500 mt-0.5">
+                    {{ (folder.children || []).length }} folder(s)
+                    · {{ (folder.files || []).length }} file(s)
+                  </div>
+                </div>
+                <span class="text-gray-400 text-lg leading-none">›</span>
+              </button>
+            </li>
+
             <li
-              v-for="plan in planRows"
-              :key="plan.id"
+              v-for="plan in visiblePlanFiles"
+              :key="`file-${plan.id}`"
               class="px-4 py-3 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2"
             >
               <div>
                 <div class="font-medium text-gray-900">{{ plan.original_name || `File #${plan.id}` }}</div>
                 <div class="text-xs text-gray-500">
-                  {{ plan.folder_name || 'Folder' }}
-                  <span v-if="plan.file_size"> · {{ Math.round(plan.file_size / 1024) }} KB</span>
+                  <span v-if="plan.file_size">{{ Math.round(plan.file_size / 1024) }} KB</span>
                 </div>
               </div>
               <div class="flex gap-2">
@@ -575,6 +665,13 @@ onMounted(() => {
               </div>
             </li>
           </ul>
+
+          <p
+            v-if="visiblePlanFolders.length === 0 && visiblePlanFiles.length === 0 && planRows.length > 0"
+            class="p-4 text-sm text-gray-500"
+          >
+            This folder is empty.
+          </p>
         </section>
       </template>
     </main>
