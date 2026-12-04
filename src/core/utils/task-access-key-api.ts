@@ -47,6 +47,32 @@ export interface ContractorPortalWorkspace {
     end_time?: string | null
     category?: string | null
   }>
+  job_calendar?: {
+    events?: Array<{
+      id: number
+      title: string
+      description?: string | null
+      location?: string | null
+      start_at?: string | null
+      end_at?: string | null
+      all_day?: boolean
+      requires_presence?: boolean
+      source: 'event'
+    }>
+    tasks?: Array<{
+      id: number
+      name: string
+      category?: string | null
+      status?: string | null
+      start_planned?: string | null
+      end_planned?: string | null
+      start_time?: string | null
+      end_time?: string | null
+      milestone?: string | null
+      mine?: boolean
+      source: 'task'
+    }>
+  }
   plans?: Array<{
     id: number
     original_name?: string | null

@@ -56,6 +56,138 @@ const calendarRows = computed(() => workspace.value?.calendar || tasks.value.map
 
 const planRows = computed(() => workspace.value?.plans || [])
 
+interface JobCalendarItem {
+  key: string
+  title: string
+  start: string
+  end: string | null
+  allDay: boolean
+  kind: 'event' | 'task'
+  mine: boolean
+  meta?: string | null
+  location?: string | null
+}
+
+const calendarMonth = ref(new Date())
+
+function toDateOnly(value: string | null | undefined): string | null {
+  if (!value) return null
+  const m = String(value).match(/^(\d{4}-\d{2}-\d{2})/)
+  return m ? m[1] : null
+}
+
+function formatMonthLabel(date: Date): string {
+  return date.toLocaleDateString(undefined, { month: 'long', year: 'numeric' })
+}
+
+function shiftMonth(delta: number) {
+  const d = new Date(calendarMonth.value.getFullYear(), calendarMonth.value.getMonth() + delta, 1)
+  calendarMonth.value = d
+}
+
+const jobCalendarItems = computed<JobCalendarItem[]>(() => {
+  const items: JobCalendarItem[] = []
+  const job = workspace.value?.job_calendar
+  for (const event of job?.events || []) {
+    const start = toDateOnly(event.start_at)
+    if (!start) continue
+    items.push({
+      key: `event-${event.id}`,
+      title: event.title,
+      start,
+      end: toDateOnly(event.end_at),
+      allDay: !!event.all_day,
+      kind: 'event',
+      mine: false,
+      meta: event.requires_presence ? 'Requires presence' : 'Project event',
+      location: event.location || null,
+    })
+  }
+  for (const task of job?.tasks || []) {
+    const start = toDateOnly(task.start_planned)
+    if (!start) continue
+    items.push({
+      key: `task-${task.id}`,
+      title: task.name,
+      start,
+      end: toDateOnly(task.end_planned),
+      allDay: true,
+      kind: 'task',
+      mine: !!task.mine,
+      meta: [task.status, task.category].filter(Boolean).join(' · ') || null,
+    })
+  }
+  // Fallback: assigned tasks if job_calendar missing (older API)
+  if (items.length === 0) {
+    for (const row of calendarRows.value) {
+      const start = toDateOnly(row.start_planned)
+      if (!start) continue
+      items.push({
+        key: `mine-${row.task_id}`,
+        title: row.name,
+        start,
+        end: toDateOnly(row.end_planned),
+        allDay: true,
+        kind: 'task',
+        mine: true,
+        meta: [row.status, row.category].filter(Boolean).join(' · ') || null,
+      })
+    }
+  }
+  return items.sort((a, b) => a.start.localeCompare(b.start) || a.title.localeCompare(b.title))
+})
+
+const monthCells = computed(() => {
+  const year = calendarMonth.value.getFullYear()
+  const month = calendarMonth.value.getMonth()
+  const first = new Date(year, month, 1)
+  const startPad = first.getDay() // 0 Sun
+  const daysInMonth = new Date(year, month + 1, 0).getDate()
+  const cells: Array<{ day: number | null; dateKey: string | null; hasItems: boolean; hasMine: boolean }> = []
+  for (let i = 0; i < startPad; i++) {
+    cells.push({ day: null, dateKey: null, hasItems: false, hasMine: false })
+  }
+  for (let day = 1; day <= daysInMonth; day++) {
+    const dateKey = `${year}-${String(month + 1).padStart(2, '0')}-${String(day).padStart(2, '0')}`
+    const dayItems = jobCalendarItems.value.filter((item) => {
+      const end = item.end || item.start
+      return dateKey >= item.start && dateKey <= end
+    })
+    cells.push({
+      day,
+      dateKey,
+      hasItems: dayItems.length > 0,
+      hasMine: dayItems.some((i) => i.mine),
+    })
+  }
+  return cells
+})
+
+const selectedCalendarDay = ref<string | null>(null)
+
+const selectedDayItems = computed(() => {
+  const key = selectedCalendarDay.value
+  if (!key) {
+    // Default: items overlapping current month
+    const year = calendarMonth.value.getFullYear()
+    const month = calendarMonth.value.getMonth()
+    const monthStart = `${year}-${String(month + 1).padStart(2, '0')}-01`
+    const monthEnd = `${year}-${String(month + 1).padStart(2, '0')}-${String(new Date(year, month + 1, 0).getDate()).padStart(2, '0')}`
+    return jobCalendarItems.value.filter((item) => {
+      const end = item.end || item.start
+      return end >= monthStart && item.start <= monthEnd
+    })
+  }
+  return jobCalendarItems.value.filter((item) => {
+    const end = item.end || item.start
+    return key >= item.start && key <= end
+  })
+})
+
+function selectCalendarDay(dateKey: string | null) {
+  selectedCalendarDay.value = dateKey
+}
+
 async function loadWorkspace() {
   isLoading.value = true
   errorMessage.value = ''
@@ -311,27 +443,99 @@ onMounted(() => {
           </section>
         </template>
 
-        <section v-else-if="activeTab === 'calendar'" class="bg-white border border-gray-200 rounded-lg overflow-hidden">
-          <div class="px-4 py-3 border-b border-gray-100">
-            <h2 class="text-base font-medium text-gray-900">Your schedule on this project</h2>
-            <p class="text-xs text-gray-500 mt-1">Dates from tasks assigned to you</p>
+        <section v-else-if="activeTab === 'calendar'" class="space-y-4">
+          <div class="bg-white border border-gray-200 rounded-lg overflow-hidden">
+            <div class="px-4 py-3 border-b border-gray-100 flex items-center justify-between gap-2">
+              <div>
+                <h2 class="text-base font-medium text-gray-900">Job calendar</h2>
+                <p class="text-xs text-gray-500 mt-1">Project schedule and site events (read-only)</p>
+              </div>
+              <div class="flex items-center gap-1">
+                <button
+                  type="button"
+                  class="px-2 py-1 text-sm border border-gray-300 rounded hover:bg-gray-50"
+                  @click="shiftMonth(-1)"
+                >
+                  Prev
+                </button>
+                <button
+                  type="button"
+                  class="px-2 py-1 text-sm border border-gray-300 rounded hover:bg-gray-50"
+                  @click="shiftMonth(1)"
+                >
+                  Next
+                </button>
+              </div>
+            </div>
+            <div class="px-4 py-2 text-sm font-medium text-gray-800">{{ formatMonthLabel(calendarMonth) }}</div>
+            <div class="px-3 pb-3">
+              <div class="grid grid-cols-7 gap-1 text-[10px] text-center text-gray-500 mb-1">
+                <span>Sun</span><span>Mon</span><span>Tue</span><span>Wed</span><span>Thu</span><span>Fri</span><span>Sat</span>
+              </div>
+              <div class="grid grid-cols-7 gap-1">
+                <button
+                  v-for="(cell, idx) in monthCells"
+                  :key="idx"
+                  type="button"
+                  class="h-10 rounded text-sm border"
+                  :disabled="!cell.day"
+                  :class="[
+                    !cell.day ? 'border-transparent bg-transparent' : 'border-gray-200 bg-white',
+                    cell.dateKey && selectedCalendarDay === cell.dateKey ? 'ring-2 ring-emerald-600' : '',
+                    cell.hasMine ? 'bg-emerald-50 border-emerald-300 font-semibold text-emerald-900' : '',
+                    cell.hasItems && !cell.hasMine ? 'bg-slate-50 border-slate-300' : '',
+                  ]"
+                  @click="cell.dateKey && selectCalendarDay(cell.dateKey)"
+                >
+                  {{ cell.day || '' }}
+                </button>
+              </div>
+              <div class="mt-2 flex flex-wrap gap-3 text-[11px] text-gray-600">
+                <span class="inline-flex items-center gap-1"><span class="w-2.5 h-2.5 rounded bg-emerald-200 border border-emerald-400"></span> Your tasks</span>
+                <span class="inline-flex items-center gap-1"><span class="w-2.5 h-2.5 rounded bg-slate-100 border border-slate-400"></span> Job schedule / events</span>
+              </div>
+              <button
+                v-if="selectedCalendarDay"
+                type="button"
+                class="mt-2 text-xs text-emerald-700 hover:underline"
+                @click="selectCalendarDay(null)"
+              >
+                Show full month
+              </button>
+            </div>
           </div>
-          <p v-if="calendarRows.length === 0" class="p-4 text-sm text-gray-500">No scheduled tasks.</p>
-          <ul v-else class="divide-y divide-gray-100">
-            <li v-for="row in calendarRows" :key="row.task_id" class="px-4 py-3">
-              <div class="font-medium text-gray-900">{{ row.name }}</div>
-              <div class="text-sm text-gray-600 mt-1">
-                {{ row.start_planned || '—' }}
-                <span v-if="row.end_planned"> → {{ row.end_planned }}</span>
-                <span v-if="row.start_time"> · {{ row.start_time }}</span>
-                <span v-if="row.end_time">–{{ row.end_time }}</span>
-              </div>
-              <div class="text-xs text-gray-500 mt-0.5">
-                {{ row.status || '—' }}
-                <span v-if="row.category"> · {{ row.category }}</span>
-              </div>
-            </li>
-          </ul>
+
+          <div class="bg-white border border-gray-200 rounded-lg overflow-hidden">
+            <div class="px-4 py-3 border-b border-gray-100">
+              <h3 class="text-sm font-medium text-gray-900">
+                {{ selectedCalendarDay ? `On ${selectedCalendarDay}` : 'This month' }}
+              </h3>
+            </div>
+            <p v-if="selectedDayItems.length === 0" class="p-4 text-sm text-gray-500">Nothing scheduled.</p>
+            <ul v-else class="divide-y divide-gray-100">
+              <li v-for="item in selectedDayItems" :key="item.key" class="px-4 py-3">
+                <div class="flex items-start justify-between gap-2">
+                  <div class="font-medium text-gray-900">{{ item.title }}</div>
+                  <span
+                    class="shrink-0 text-[10px] uppercase tracking-wide px-1.5 py-0.5 rounded"
+                    :class="item.mine
+                      ? 'bg-emerald-100 text-emerald-800'
+                      : item.kind === 'event'
+                        ? 'bg-amber-100 text-amber-800'
+                        : 'bg-slate-100 text-slate-700'"
+                  >
+                    {{ item.mine ? 'Yours' : item.kind === 'event' ? 'Event' : 'Job task' }}
+                  </span>
+                </div>
+                <div class="text-sm text-gray-600 mt-1">
+                  {{ item.start }}
+                  <span v-if="item.end && item.end !== item.start"> → {{ item.end }}</span>
+                </div>
+                <div v-if="item.location" class="text-xs text-gray-500 mt-0.5">{{ item.location }}</div>
+                <div v-if="item.meta" class="text-xs text-gray-500 mt-0.5">{{ item.meta }}</div>
+              </li>
+            </ul>
+          </div>
         </section>
 
         <section v-else class="bg-white border border-gray-200 rounded-lg overflow-hidden">
