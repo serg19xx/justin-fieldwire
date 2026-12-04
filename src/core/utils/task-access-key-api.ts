@@ -167,3 +167,41 @@ export function contractorPlanDownloadUrl(fileId: number, preview = false): stri
   const q = preview ? '?action=preview' : ''
   return `/api/v1/contractor-portal/plans/${fileId}/download${q}`
 }
+
+export async function uploadContractorTaskPhoto(
+  taskId: number,
+  file: File,
+  options: { slot?: 'before' | 'after'; work_date?: string } = {},
+): Promise<{
+  id: number
+  task_id: number
+  work_date?: string | null
+  slot?: string | null
+  original_name?: string | null
+  mime_type?: string | null
+  size_bytes?: number | null
+}> {
+  const form = new FormData()
+  form.append('file', file)
+  form.append('slot', options.slot || 'after')
+  if (options.work_date) {
+    form.append('work_date', options.work_date)
+  }
+  const response = await api.post(`/api/v1/contractor-portal/tasks/${taskId}/field-photos`, form, {
+    headers: { 'Content-Type': 'multipart/form-data' },
+    timeout: 60000,
+  })
+  const data = unwrapData<{
+    id: number
+    task_id: number
+    work_date?: string | null
+    slot?: string | null
+    original_name?: string | null
+    mime_type?: string | null
+    size_bytes?: number | null
+  }>(response.data)
+  if (!data?.id) {
+    throw new Error('Upload failed')
+  }
+  return data
+}

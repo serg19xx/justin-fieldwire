@@ -5,6 +5,7 @@ import { useAuthStore } from '@/core/stores/auth'
 import {
   fetchContractorWorkspace,
   contractorPlanDownloadUrl,
+  uploadContractorTaskPhoto,
   type ContractorPortalTask,
   type ContractorPortalWorkspace,
 } from '@/core/utils/task-access-key-api'
@@ -15,10 +16,14 @@ const authStore = useAuthStore()
 
 const isLoading = ref(true)
 const errorMessage = ref('')
+const successMessage = ref('')
 const workspace = ref<ContractorPortalWorkspace | null>(null)
 const photoUrls = ref<Record<number, string>>({})
 const activeTab = ref<'tasks' | 'calendar' | 'plans'>('tasks')
 const selectedTaskId = ref<number | null>(null)
+const isUploadingPhoto = ref(false)
+const fileInputRef = ref<HTMLInputElement | null>(null)
+const cameraInputRef = ref<HTMLInputElement | null>(null)
 
 const tasks = computed(() => {
   const list = workspace.value?.tasks
@@ -91,6 +96,37 @@ async function openPlan(fileId: number, preview: boolean) {
   }
 }
 
+function openGalleryPicker() {
+  fileInputRef.value?.click()
+}
+
+function openCameraPicker() {
+  cameraInputRef.value?.click()
+}
+
+async function onPhotoSelected(event: Event) {
+  const input = event.target as HTMLInputElement
+  const file = input.files?.[0]
+  input.value = ''
+  if (!file || !selectedTask.value) return
+
+  isUploadingPhoto.value = true
+  errorMessage.value = ''
+  successMessage.value = ''
+  try {
+    await uploadContractorTaskPhoto(selectedTask.value.id, file, { slot: 'after' })
+    successMessage.value = 'Photo added'
+    const keepTaskId = selectedTask.value.id
+    await loadWorkspace()
+    selectedTaskId.value = keepTaskId
+  } catch (e: unknown) {
+    const err = e as { response?: { data?: { message?: string } }; message?: string }
+    errorMessage.value = err.response?.data?.message || err.message || 'Failed to upload photo'
+  } finally {
+    isUploadingPhoto.value = false
+  }
+}
+
 async function logout() {
   await authStore.logout()
   router.replace('/login')
@@ -125,12 +161,16 @@ onMounted(() => {
 
     <main class="max-w-3xl mx-auto px-4 py-6 space-y-4">
       <div v-if="isLoading" class="text-sm text-gray-500">Loading…</div>
-      <div v-else-if="errorMessage" class="p-3 bg-red-50 text-red-700 rounded-md text-sm">
+      <div v-else-if="errorMessage && !workspace" class="p-3 bg-red-50 text-red-700 rounded-md text-sm">
         {{ errorMessage }}
       </div>
       <template v-else-if="workspace">
         <p v-if="workspace.key_expires_at" class="text-xs text-amber-700">
           Access key expires: {{ workspace.key_expires_at }}
+        </p>
+        <p v-if="errorMessage" class="p-3 bg-red-50 text-red-700 rounded-md text-sm">{{ errorMessage }}</p>
+        <p v-if="successMessage" class="p-3 bg-emerald-50 text-emerald-800 rounded-md text-sm">
+          {{ successMessage }}
         </p>
 
         <div class="flex gap-2">
@@ -205,8 +245,44 @@ onMounted(() => {
             </p>
           </section>
 
-          <section class="bg-white border border-gray-200 rounded-lg p-4">
-            <h3 class="text-base font-medium text-gray-900 mb-3">Task materials (photos)</h3>
+          <section class="bg-white border border-gray-200 rounded-lg p-4 space-y-3">
+            <div class="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2">
+              <h3 class="text-base font-medium text-gray-900">Task materials (photos)</h3>
+              <div class="flex gap-2">
+                <button
+                  type="button"
+                  class="px-3 py-2 text-sm rounded-md bg-emerald-700 text-white hover:bg-emerald-600 disabled:opacity-50"
+                  :disabled="!selectedTask || isUploadingPhoto"
+                  @click="openCameraPicker"
+                >
+                  {{ isUploadingPhoto ? 'Uploading…' : 'Take photo' }}
+                </button>
+                <button
+                  type="button"
+                  class="px-3 py-2 text-sm rounded-md border border-emerald-700 text-emerald-800 hover:bg-emerald-50 disabled:opacity-50"
+                  :disabled="!selectedTask || isUploadingPhoto"
+                  @click="openGalleryPicker"
+                >
+                  Add from gallery
+                </button>
+              </div>
+            </div>
+            <input
+              ref="cameraInputRef"
+              type="file"
+              accept="image/*"
+              capture="environment"
+              class="hidden"
+              @change="onPhotoSelected"
+            />
+            <input
+              ref="fileInputRef"
+              type="file"
+              accept="image/*"
+              class="hidden"
+              @change="onPhotoSelected"
+            />
+            <p class="text-xs text-gray-500">JPG/PNG/WebP up to 5MB. Photos are saved on this task.</p>
             <p v-if="selectedTaskPhotos.length === 0" class="text-sm text-gray-500">
               No field photos for this task yet.
             </p>
