@@ -117,6 +117,15 @@ export interface ContractorPortalWorkspace {
     size_bytes?: number | null
     created_at?: string | null
   }>
+  requests?: Array<{
+    id: number
+    name: string
+    status?: string | null
+    needed_by?: string | null
+    urgent?: boolean
+    notes_preview?: string | null
+    created_at?: string | null
+  }>
   key_expires_at?: string | null
 }
 
@@ -246,6 +255,25 @@ export async function uploadContractorTaskPhoto(
   }>(response.data)
   if (!data?.id) {
     throw new Error('Upload failed')
+  }
+  return data
+}
+
+export async function createContractorRequest(payload: {
+  title: string
+  details: string
+  needed_by?: string | null
+  urgent?: boolean
+}): Promise<{ id: number; name: string }> {
+  const response = await api.post('/api/v1/contractor-portal/requests', {
+    title: payload.title.trim(),
+    details: payload.details.trim(),
+    needed_by: payload.needed_by || null,
+    urgent: !!payload.urgent,
+  })
+  const data = unwrapData<{ id: number; name: string }>(response.data)
+  if (!data?.id) {
+    throw new Error('Failed to create request')
   }
   return data
 }

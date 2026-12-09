@@ -6,6 +6,7 @@ import {
   fetchContractorWorkspace,
   contractorPlanDownloadUrl,
   uploadContractorTaskPhoto,
+  createContractorRequest,
   type ContractorPlanFolder,
   type ContractorPortalTask,
   type ContractorPortalWorkspace,
@@ -20,11 +21,18 @@ const errorMessage = ref('')
 const successMessage = ref('')
 const workspace = ref<ContractorPortalWorkspace | null>(null)
 const photoUrls = ref<Record<number, string>>({})
-const activeTab = ref<'tasks' | 'calendar' | 'plans'>('tasks')
+const activeTab = ref<'tasks' | 'calendar' | 'requests' | 'plans'>('tasks')
 const selectedTaskId = ref<number | null>(null)
 const isUploadingPhoto = ref(false)
 const fileInputRef = ref<HTMLInputElement | null>(null)
 const cameraInputRef = ref<HTMLInputElement | null>(null)
+const isSubmittingRequest = ref(false)
+const requestForm = ref({
+  title: '',
+  details: '',
+  needed_by: '',
+  urgent: false,
+})
 
 const tasks = computed(() => {
   const list = workspace.value?.tasks
@@ -206,20 +214,32 @@ const monthCells = computed(() => {
 
 const selectedCalendarDay = ref<string | null>(null)
 
+/** List under the month grid: only this contractor's tasks (not other job tasks/events). */
 const selectedDayItems = computed(() => {
+  const mineOnly = jobCalendarItems.value.filter((item) => item.mine)
   const key = selectedCalendarDay.value
   if (!key) {
-    // Default: items overlapping current month
     const year = calendarMonth.value.getFullYear()
     const month = calendarMonth.value.getMonth()
     const monthStart = `${year}-${String(month + 1).padStart(2, '0')}-01`
     const monthEnd = `${year}-${String(month + 1).padStart(2, '0')}-${String(new Date(year, month + 1, 0).getDate()).padStart(2, '0')}`
-    return jobCalendarItems.value.filter((item) => {
+    return mineOnly.filter((item) => {
       const end = item.end || item.start
       return end >= monthStart && item.start <= monthEnd
     })
   }
+  return mineOnly.filter((item) => {
+    const end = item.end || item.start
+    return key >= item.start && key <= end
+  })
+})
+
+/** Day detail for calendar chips when a day is selected (events + other job items). */
+const selectedDaySchedule = computed(() => {
+  const key = selectedCalendarDay.value
+  if (!key) return [] as JobCalendarItem[]
   return jobCalendarItems.value.filter((item) => {
+    if (item.mine) return false
     const end = item.end || item.start
     return key >= item.start && key <= end
   })
@@ -307,6 +327,33 @@ async function onPhotoSelected(event: Event) {
   }
 }
 
+async function submitRequest() {
+  const title = requestForm.value.title.trim()
+  const details = requestForm.value.details.trim()
+  if (!title || !details) return
+
+  isSubmittingRequest.value = true
+  errorMessage.value = ''
+  successMessage.value = ''
+  try {
+    await createContractorRequest({
+      title,
+      details,
+      needed_by: requestForm.value.needed_by || null,
+      urgent: requestForm.value.urgent,
+    })
+    successMessage.value = 'Request sent to the project team'
+    requestForm.value = { title: '', details: '', needed_by: '', urgent: false }
+    await loadWorkspace()
+    activeTab.value = 'requests'
+  } catch (e: unknown) {
+    const err = e as { response?: { data?: { message?: string } }; message?: string }
+    errorMessage.value = err.response?.data?.message || err.message || 'Failed to send request'
+  } finally {
+    isSubmittingRequest.value = false
+  }
+}
+
 async function logout() {
   await authStore.logout()
   router.replace('/login')
@@ -369,6 +416,14 @@ onMounted(() => {
             @click="activeTab = 'calendar'"
           >
             Calendar
+          </button>
+          <button
+            type="button"
+            class="px-3 py-1.5 text-sm rounded-md border"
+            :class="activeTab === 'requests' ? 'bg-emerald-700 text-white border-emerald-700' : 'bg-white text-gray-700 border-gray-300'"
+            @click="activeTab = 'requests'"
+          >
+            Requests ({{ (workspace.requests || []).length }})
           </button>
           <button
             type="button"
@@ -496,7 +551,9 @@ onMounted(() => {
             <div class="px-4 py-3 border-b border-gray-100 flex items-center justify-between gap-2">
               <div>
                 <h2 class="text-base font-medium text-gray-900">Job calendar</h2>
-                <p class="text-xs text-gray-500 mt-1">Project schedule and site events (read-only)</p>
+                <p class="text-xs text-gray-500 mt-1">
+                  Month view shows site schedule. The list below is only your assigned tasks.
+                </p>
               </div>
               <div class="flex items-center gap-1">
                 <button
@@ -553,34 +610,138 @@ onMounted(() => {
             </div>
           </div>
 
+          <div
+            v-if="selectedCalendarDay && selectedDaySchedule.length > 0"
+            class="bg-white border border-gray-200 rounded-lg overflow-hidden"
+          >
+            <div class="px-4 py-3 border-b border-gray-100">
+              <h3 class="text-sm font-medium text-gray-900">Site schedule on {{ selectedCalendarDay }}</h3>
+              <p class="text-xs text-gray-500 mt-0.5">Read-only project calendar (not your task list)</p>
+            </div>
+            <ul class="divide-y divide-gray-100">
+              <li v-for="item in selectedDaySchedule" :key="item.key" class="px-4 py-2.5 flex items-start gap-2">
+                <span
+                  class="mt-1 w-2 h-2 rounded-full shrink-0"
+                  :class="item.kind === 'event' ? 'bg-amber-400' : 'bg-slate-400'"
+                />
+                <div class="min-w-0">
+                  <div class="text-sm text-gray-800">{{ item.title }}</div>
+                  <div class="text-xs text-gray-500">
+                    {{ item.kind === 'event' ? 'Event' : 'Job schedule' }}
+                    <span v-if="item.end && item.end !== item.start"> · {{ item.start }} → {{ item.end }}</span>
+                    <span v-else-if="!item.allDay"> · {{ item.start }}</span>
+                  </div>
+                </div>
+              </li>
+            </ul>
+          </div>
+
           <div class="bg-white border border-gray-200 rounded-lg overflow-hidden">
             <div class="px-4 py-3 border-b border-gray-100">
               <h3 class="text-sm font-medium text-gray-900">
-                {{ selectedCalendarDay ? `On ${selectedCalendarDay}` : 'This month' }}
+                {{ selectedCalendarDay ? `Your tasks on ${selectedCalendarDay}` : 'Your tasks this month' }}
               </h3>
             </div>
-            <p v-if="selectedDayItems.length === 0" class="p-4 text-sm text-gray-500">Nothing scheduled.</p>
+            <p v-if="selectedDayItems.length === 0" class="p-4 text-sm text-gray-500">
+              No tasks assigned to you in this period.
+            </p>
             <ul v-else class="divide-y divide-gray-100">
               <li v-for="item in selectedDayItems" :key="item.key" class="px-4 py-3">
                 <div class="flex items-start justify-between gap-2">
                   <div class="font-medium text-gray-900">{{ item.title }}</div>
-                  <span
-                    class="shrink-0 text-[10px] uppercase tracking-wide px-1.5 py-0.5 rounded"
-                    :class="item.mine
-                      ? 'bg-emerald-100 text-emerald-800'
-                      : item.kind === 'event'
-                        ? 'bg-amber-100 text-amber-800'
-                        : 'bg-slate-100 text-slate-700'"
-                  >
-                    {{ item.mine ? 'Yours' : item.kind === 'event' ? 'Event' : 'Job task' }}
+                  <span class="shrink-0 text-[10px] uppercase tracking-wide px-1.5 py-0.5 rounded bg-emerald-100 text-emerald-800">
+                    Yours
                   </span>
                 </div>
                 <div class="text-sm text-gray-600 mt-1">
                   {{ item.start }}
                   <span v-if="item.end && item.end !== item.start"> → {{ item.end }}</span>
                 </div>
-                <div v-if="item.location" class="text-xs text-gray-500 mt-0.5">{{ item.location }}</div>
                 <div v-if="item.meta" class="text-xs text-gray-500 mt-0.5">{{ item.meta }}</div>
+              </li>
+            </ul>
+          </div>
+        </section>
+
+        <section v-else-if="activeTab === 'requests'" class="space-y-4">
+          <div class="bg-white border border-gray-200 rounded-lg p-4 space-y-3">
+            <div>
+              <h2 class="text-base font-medium text-gray-900">Requests</h2>
+              <p class="text-xs text-gray-500 mt-1">
+                Ask the project team for something you need on site, or report an issue to resolve.
+                Your request is added as a task for them to complete.
+              </p>
+            </div>
+            <div>
+              <label class="block text-xs font-semibold text-gray-700 mb-1" for="req-title">What do you need?</label>
+              <input
+                id="req-title"
+                v-model="requestForm.title"
+                type="text"
+                maxlength="200"
+                class="w-full px-3 py-2 border border-gray-300 rounded-lg text-sm"
+                placeholder="e.g. Need access to electrical room"
+              />
+            </div>
+            <div>
+              <label class="block text-xs font-semibold text-gray-700 mb-1" for="req-details">Details</label>
+              <textarea
+                id="req-details"
+                v-model="requestForm.details"
+                rows="4"
+                maxlength="2000"
+                class="w-full px-3 py-2 border border-gray-300 rounded-lg text-sm"
+                placeholder="Describe the issue or what you need on site"
+              />
+            </div>
+            <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <div>
+                <label class="block text-xs font-semibold text-gray-700 mb-1" for="req-needed">Needed by (optional)</label>
+                <input
+                  id="req-needed"
+                  v-model="requestForm.needed_by"
+                  type="date"
+                  class="w-full px-3 py-2 border border-gray-300 rounded-lg text-sm"
+                />
+              </div>
+              <label class="flex items-center gap-2 text-sm text-gray-700 mt-6 sm:mt-7">
+                <input v-model="requestForm.urgent" type="checkbox" class="rounded border-gray-300" />
+                Mark as urgent
+              </label>
+            </div>
+            <button
+              type="button"
+              class="w-full sm:w-auto px-4 py-2.5 text-sm font-semibold rounded-lg bg-emerald-700 text-white hover:bg-emerald-800 disabled:opacity-50"
+              :disabled="isSubmittingRequest || !requestForm.title.trim() || !requestForm.details.trim()"
+              @click="submitRequest"
+            >
+              {{ isSubmittingRequest ? 'Sending…' : 'Send request' }}
+            </button>
+          </div>
+
+          <div class="bg-white border border-gray-200 rounded-lg overflow-hidden">
+            <div class="px-4 py-3 border-b border-gray-100">
+              <h3 class="text-sm font-medium text-gray-900">Your requests</h3>
+            </div>
+            <p v-if="(workspace.requests || []).length === 0" class="p-4 text-sm text-gray-500">
+              No requests sent yet.
+            </p>
+            <ul v-else class="divide-y divide-gray-100">
+              <li v-for="req in workspace.requests" :key="req.id" class="px-4 py-3">
+                <div class="flex items-start justify-between gap-2">
+                  <div class="font-medium text-gray-900">{{ req.name }}</div>
+                  <span
+                    class="shrink-0 text-[10px] uppercase tracking-wide px-1.5 py-0.5 rounded"
+                    :class="req.urgent ? 'bg-red-100 text-red-800' : 'bg-slate-100 text-slate-700'"
+                  >
+                    {{ req.urgent ? 'Urgent' : (req.status || 'planned') }}
+                  </span>
+                </div>
+                <div v-if="req.notes_preview" class="text-sm text-gray-600 mt-1 whitespace-pre-line">{{ req.notes_preview }}</div>
+                <div class="text-xs text-gray-500 mt-1">
+                  <span v-if="req.needed_by">Needed by {{ req.needed_by }} · </span>
+                  {{ req.created_at || '' }}
+                </div>
               </li>
             </ul>
           </div>

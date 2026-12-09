@@ -229,13 +229,43 @@
           />
         </div>
 
+        <div v-if="clientAccessCodeSent">
+          <label for="req-code" class="block text-xs font-semibold text-gray-700 mb-1">
+            Email Verification Code
+          </label>
+          <input
+            id="req-code"
+            v-model="clientRequestForm.verification_code"
+            type="text"
+            inputmode="numeric"
+            autocomplete="one-time-code"
+            required
+            maxlength="6"
+            class="w-full px-3.5 py-2.5 border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-teal-500 text-sm text-gray-900 tracking-widest"
+            placeholder="6-digit code"
+          />
+          <p class="text-[11px] text-gray-500 mt-1">
+            We emailed a code to confirm you own this address. It expires in 10 minutes.
+          </p>
+        </div>
+
         <button
           type="submit"
           :disabled="isLoading"
           class="w-full bg-teal-700 hover:bg-teal-800 text-white py-3 px-4 rounded-lg focus:outline-none focus:ring-2 focus:ring-teal-500 disabled:opacity-50 text-sm font-semibold shadow-md transition-colors"
         >
-          <span v-if="isLoading">Verifying record...</span>
-          <span v-else>Verify & Request Account</span>
+          <span v-if="isLoading">{{ clientAccessCodeSent ? 'Creating account...' : 'Sending code...' }}</span>
+          <span v-else>{{ clientAccessCodeSent ? 'Verify Code & Create Account' : 'Send Email Verification Code' }}</span>
+        </button>
+
+        <button
+          v-if="clientAccessCodeSent"
+          type="button"
+          :disabled="isLoading"
+          @click="resendClientAccessCode"
+          class="w-full text-xs text-teal-700 hover:text-teal-900 py-1"
+        >
+          Resend code
         </button>
       </form>
     </div>
@@ -296,7 +326,7 @@
 import { ref, reactive } from 'vue'
 import { useRouter } from 'vue-router'
 import { useAuthStore } from '@/core/stores/auth'
-import { requestClientAccess } from '@/core/utils/client-access-api'
+import { requestClientAccess, sendClientAccessCode } from '@/core/utils/client-access-api'
 
 const router = useRouter()
 const authStore = useAuthStore()
@@ -326,8 +356,10 @@ const clientRequestForm = reactive({
   email: '',
   phone: '',
   password: '',
+  verification_code: '',
 })
 
+const clientAccessCodeSent = ref(false)
 const isLoading = ref(false)
 const errorMessage = ref('')
 const successMessage = ref('')
@@ -403,17 +435,39 @@ async function handleClientLogin() {
   }
 }
 
+async function resendClientAccessCode() {
+  clientAccessCodeSent.value = false
+  clientRequestForm.verification_code = ''
+  await handleClientRequestAccess()
+}
+
 async function handleClientRequestAccess() {
   isLoading.value = true
   errorMessage.value = ''
   successMessage.value = ''
 
   try {
+    if (!clientAccessCodeSent.value) {
+      const codeRes = await sendClientAccessCode({
+        role: clientRequestForm.role,
+        email: clientRequestForm.email,
+        phone: clientRequestForm.phone,
+      })
+      if (!codeRes.success) {
+        errorMessage.value = codeRes.message
+        return
+      }
+      clientAccessCodeSent.value = true
+      successMessage.value = codeRes.message
+      return
+    }
+
     const res = await requestClientAccess({
       role: clientRequestForm.role,
       email: clientRequestForm.email,
       phone: clientRequestForm.phone,
       password: clientRequestForm.password,
+      verification_code: clientRequestForm.verification_code,
     })
 
     if (!res.success) {
@@ -423,7 +477,6 @@ async function handleClientRequestAccess() {
 
     successMessage.value = 'Access verified! Signing you in...'
 
-    // Automatically sign in with verified credentials
     const loginResult = await authStore.login(clientRequestForm.email, clientRequestForm.password)
     if (loginResult.success) {
       if (clientRequestForm.role === 'doctor') {
