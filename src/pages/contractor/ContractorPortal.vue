@@ -7,11 +7,13 @@ import {
   contractorPlanDownloadUrl,
   uploadContractorTaskPhoto,
   createContractorRequest,
+  markContractorTaskReadyForInspection,
   type ContractorPlanFolder,
   type ContractorPortalTask,
   type ContractorPortalWorkspace,
 } from '@/core/utils/task-access-key-api'
 import { api } from '@/core/utils/api'
+import { formatBackendTaskStatus } from '@/core/utils/task-role-ux'
 
 const router = useRouter()
 const authStore = useAuthStore()
@@ -26,6 +28,7 @@ const selectedTaskId = ref<number | null>(null)
 const isUploadingPhoto = ref(false)
 const fileInputRef = ref<HTMLInputElement | null>(null)
 const cameraInputRef = ref<HTMLInputElement | null>(null)
+const isMarkingReady = ref(false)
 const isSubmittingRequest = ref(false)
 const requestForm = ref({
   title: '',
@@ -50,6 +53,24 @@ const selectedTaskPhotos = computed(() => {
   const taskId = selectedTask.value?.id
   if (!taskId || !workspace.value) return []
   return (workspace.value.field_photos || []).filter((p) => !p.task_id || p.task_id === taskId)
+})
+
+function taskStatusLabel(status: string | null | undefined): string {
+  if (!status) return '—'
+  return formatBackendTaskStatus(status)
+}
+
+function isTaskCompleted(status: string | null | undefined): boolean {
+  return ['completed', 'done'].includes(String(status || ''))
+}
+
+function isTaskReadyForInspection(status: string | null | undefined): boolean {
+  return String(status || '') === 'ready_for_inspection'
+}
+
+const canMarkReadyForInspection = computed(() => {
+  const status = selectedTask.value?.status
+  return !!selectedTask.value && !isTaskCompleted(status) && !isTaskReadyForInspection(status)
 })
 
 const calendarRows = computed(() => workspace.value?.calendar || tasks.value.map((t) => ({
@@ -327,6 +348,26 @@ async function onPhotoSelected(event: Event) {
   }
 }
 
+async function markReadyForInspection() {
+  if (!selectedTask.value || !canMarkReadyForInspection.value) return
+
+  isMarkingReady.value = true
+  errorMessage.value = ''
+  successMessage.value = ''
+  try {
+    await markContractorTaskReadyForInspection(selectedTask.value.id)
+    successMessage.value = 'Task marked Ready For Inspection. The project manager will come check it.'
+    const keepTaskId = selectedTask.value.id
+    await loadWorkspace()
+    selectedTaskId.value = keepTaskId
+  } catch (e: unknown) {
+    const err = e as { response?: { data?: { message?: string } }; message?: string }
+    errorMessage.value = err.response?.data?.message || err.message || 'Failed to update status'
+  } finally {
+    isMarkingReady.value = false
+  }
+}
+
 async function submitRequest() {
   const title = requestForm.value.title.trim()
   const details = requestForm.value.details.trim()
@@ -447,7 +488,7 @@ onMounted(() => {
                 >
                   <div class="font-medium text-gray-900">{{ task.name }}</div>
                   <div class="text-xs text-gray-500 mt-0.5">
-                    {{ task.status || '—' }}
+                    {{ taskStatusLabel(task.status) }}
                     <span v-if="task.start_planned"> · {{ task.start_planned }}</span>
                     <span v-if="task.end_planned"> → {{ task.end_planned }}</span>
                   </div>
@@ -470,7 +511,7 @@ onMounted(() => {
                 {{ selectedTask.start_planned || '—' }}
                 <span v-if="selectedTask.end_planned"> → {{ selectedTask.end_planned }}</span>
               </p>
-              <p><span class="text-gray-500">Status:</span> {{ selectedTask.status || '—' }}</p>
+              <p><span class="text-gray-500">Status:</span> {{ taskStatusLabel(selectedTask.status) }}</p>
             </div>
             <p
               v-if="selectedTask.notes"
@@ -478,6 +519,25 @@ onMounted(() => {
             >
               {{ selectedTask.notes }}
             </p>
+            <div
+              v-if="isTaskReadyForInspection(selectedTask.status)"
+              class="mt-3 rounded-md border border-emerald-200 bg-emerald-50 px-3 py-2"
+            >
+              <p class="text-sm font-medium text-emerald-900">Ready For Inspection · waiting for the project manager</p>
+            </div>
+            <div v-else-if="canMarkReadyForInspection" class="mt-3">
+              <button
+                type="button"
+                class="w-full sm:w-auto px-4 py-2.5 text-sm font-semibold rounded-lg bg-orange-600 text-white hover:bg-orange-700 disabled:opacity-50"
+                :disabled="isMarkingReady"
+                @click="markReadyForInspection"
+              >
+                {{ isMarkingReady ? 'Updating…' : 'Ready For Inspection' }}
+              </button>
+              <p class="text-xs text-gray-500 mt-1.5">
+                Use this when the work is done and the project manager needs to come check it.
+              </p>
+            </div>
           </section>
 
           <section class="bg-white border border-gray-200 rounded-lg p-4 space-y-3">

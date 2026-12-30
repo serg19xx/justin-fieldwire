@@ -259,6 +259,19 @@ export async function uploadContractorTaskPhoto(
   return data
 }
 
+export async function markContractorTaskReadyForInspection(
+  taskId: number,
+): Promise<{ id: number; status: string }> {
+  const response = await api.post(
+    `/api/v1/contractor-portal/tasks/${taskId}/ready-for-inspection`,
+  )
+  const data = unwrapData<{ id: number; status: string }>(response.data)
+  if (!data?.id) {
+    throw new Error('Failed to mark task Ready For Inspection')
+  }
+  return data
+}
+
 export async function createContractorRequest(payload: {
   title: string
   details: string
